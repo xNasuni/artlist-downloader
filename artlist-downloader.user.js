@@ -8,7 +8,7 @@
 // @connect     cms-public-artifacts.artlist.io
 // @connect     cms-artifacts.artlist.io
 // @require     https://cdnjs.cloudflare.com/ajax/libs/jszip/3.7.1/jszip.min.js
-// @version     3.3
+// @version     3.4
 // @run-at	    document-start
 // @updateURL   https://github.com/xNasuni/artlist-downloader/raw/main/artlist-downloader.user.js
 // @downloadURL https://github.com/xNasuni/artlist-downloader/raw/main/artlist-downloader.user.js
@@ -38,6 +38,18 @@ const SONG_STEMS_PAGETYPE = '_sstem'
 const oldXMLHttpRequestOpen = unsafeWindow.XMLHttpRequest.prototype.open
 const oldFetch = unsafeWindow.fetch
 
+const warned = new Set()
+
+function oneTimeWarn(...args) {
+    const key = JSON.stringify(args)
+    if (warned.has(key)) {
+        return
+    }
+
+    warned.add(key)
+    console.warn(...args)
+}
+
 var AudioTable
 var TBody
 var LastChangeObserver
@@ -66,22 +78,23 @@ async function ShowSaveFilePickerForURL(url, filename) {
         ['Accept-Encoding']: 'identity'
     }
 
-    if (typeof GM_xmlhttpRequest !== 'undefined') {
-        blobDataFromURL = await new Promise((resolve, reject) => {
-            GM_xmlhttpRequest({
-                method: 'GET',
-                url: url,
-                headers,
-                responseType: 'blob',
-                onload: res => {
-                    if (res.response) resolve(res.response)
-                    else reject(new Error('empty response'))
-                },
-                onerror: err => reject(err)
-            })
-        })
+    if (false) {
+        //typeof GM_xmlhttpRequest !== 'undefined') { // until further notice
+        // blobDataFromURL = await new Promise((resolve, reject) => {
+        //     GM_xmlhttpRequest({
+        //         method: 'GET',
+        //         url: url,
+        //         headers,
+        //         responseType: 'blob',
+        //         onload: res => {
+        //             if (res.response) resolve(res.response)
+        //             else reject(new Error('empty response'))
+        //         },
+        //         onerror: err => reject(err)
+        //     })
+        // })
     } else {
-        console.warn('using native fetch, GM_xmlhttpRequest not found')
+        console.warn('using native fetch') //, GM_xmlhttpRequest not found')
         blobDataFromURL = await fetch(url, {
             headers
         }).then(r => r.blob())
@@ -525,6 +538,18 @@ function GetAudioRowData(AudioRow, Pagetype) {
         )
 
         if (!title || !button) {
+            const title2 = AudioRow.querySelector(
+                'span[data-testid=stems-player-song-name], div[data-testid=audio-name]'
+            )
+            const artists2 = AudioRow.querySelector(
+                'span[data-testid=stems-player-song-artist], div[data-testid=artist-name]'
+            )
+
+            Data.AudioTitle = title2.innerText.trim()
+            Data.RawTitle = title2.innerText
+            for (const artist of artists2.innerText.split(', ')) {
+                Data.Artists.push(artist)
+            }
             return Data
         }
 
@@ -734,7 +759,7 @@ function cloneref(object) {
 function GetAudioDataFromRowData(RowData, OptionalStemParentData) {
     if (RowData.Pagetype == SFX_PAGETYPE) {
         if (LoadedSfxLists.length <= 0) {
-            console.warn('No loaded sound effects to loop through.')
+            oneTimeWarn('No loaded sound effects to loop through.')
             return
         }
         for (const SfxList of LoadedSfxLists) {
@@ -750,7 +775,7 @@ function GetAudioDataFromRowData(RowData, OptionalStemParentData) {
         RowData.Pagetype == MUSIC_ALBUM_PAGETYPE
     ) {
         if (LoadedMusicLists.length <= 0) {
-            console.warn('No loaded songs to loop through.')
+            oneTimeWarn('No loaded songs to loop through.')
             return
         }
         for (const MusicList of LoadedMusicLists) {
@@ -766,7 +791,7 @@ function GetAudioDataFromRowData(RowData, OptionalStemParentData) {
         RowData.Pagetype == SFXP_PAGETYPE
     ) {
         if (LoadedSfxsList.length <= 0) {
-            console.warn('No loaded sfxs to loop through.')
+            oneTimeWarn('No loaded sfxs to loop through.')
             return
         }
         for (const SfxsList of LoadedSfxsList) {
@@ -779,7 +804,7 @@ function GetAudioDataFromRowData(RowData, OptionalStemParentData) {
     }
     if (RowData.Pagetype == SONGS_PAGETYPE) {
         if (LoadedSongsList.length <= 0 && LoadedSingleSongList.length <= 0) {
-            console.warn('No loaded songs to loop through.')
+            oneTimeWarn('No loaded songs to loop through.')
             return
         }
         for (const SongsList of LoadedSongsList) {
@@ -798,7 +823,7 @@ function GetAudioDataFromRowData(RowData, OptionalStemParentData) {
 
     if (RowData.Pagetype == SONG_STEMS_PAGETYPE) {
         if (LoadedSstemsLists.length <= 0) {
-            console.warn('No loaded song stems to loop through.')
+            oneTimeWarn('No loaded song stems to loop through.')
             return
         }
         for (const StemData of LoadedSstemsLists) {
@@ -815,7 +840,7 @@ function GetAudioDataFromRowData(RowData, OptionalStemParentData) {
         }
     }
 
-    console.warn(
+    oneTimeWarn(
         "Couldn't find loaded songs for data:",
         RowData,
         'pagetype:',
@@ -837,7 +862,7 @@ function OnRowAdded(AudioRow, RowData, AudioData) {
     if (AudioData !== undefined) {
         WriteAudio(RowData, AudioData)
     } else {
-        console.warn('No data given for row', RowData)
+        oneTimeWarn('No data given for row', RowData)
         if (RowData.Button !== null) {
             RowData.Button.style.color = ErrorButtonColor
         }
@@ -889,6 +914,8 @@ function OnStemRowAdded(StemRow, StemId, HeaderData) {
     }
 
     StemData.StemId = StemId
+    StemData.Artists = HeaderData.Artists
+    HeaderData.Pagetype = MUSIC_ALBUM_PAGETYPE
 
     const AudioData = GetAudioDataFromRowData(HeaderData)
     const StemAudioData = GetAudioDataFromRowData(StemData, AudioData)
@@ -979,8 +1006,15 @@ function WriteMusicModal(ModalContainer) {
         }
     }
 
-    const Player = ModalContainer.querySelector('div[data-testid=Player]')
-        ?.children[0]
+    var Player = ModalContainer.querySelector(
+        'div[data-testid=Player]'
+    )?.querySelector('div.scrollbar-thin')
+    var Alt = false
+    if (!Player) {
+        Player = ModalContainer.querySelector('div[data-testid=Player]')
+            ?.childNodes[0]
+        Alt = true
+    }
     if (Player) {
         const internal = getReactInternal(Player)
         const stemsList = []
@@ -995,10 +1029,14 @@ function WriteMusicModal(ModalContainer) {
                 return
             }
 
-            const Header = ModalContainer.querySelector(
-                '[data-testid=versions-and-stems-modal-header]'
-            )
-            const HeaderData = GetAudioRowData(Header, GetPagetype())
+            const Header = Alt
+                ? ModalContainer.querySelector(
+                      '[data-testid=versions-and-stems-modal-header]'
+                  )
+                : ModalContainer.querySelector(
+                      'span[data-testid=stems-player-song-name]'
+                  ).parentNode
+            const HeaderData = GetAudioRowData(Header, SONG_STEMS_PAGETYPE)
 
             OnStemRowAdded(StemRow, StemId, HeaderData)
             StemRow.setAttribute('artlist-dl-processed', 'true')
@@ -1088,87 +1126,66 @@ function HandleRSCEntry(DataStr) {
 
     var found = null
 
-    for (const k in Data) {
-        const v = Data[k]
-
-        if (
-            v &&
-            typeof v === 'object' &&
-            ('artistSongs' in v ||
-                'songData' in v ||
-                'pack' in v ||
-                'album' in v ||
-                v?.data?.sfxs)
-        ) {
-            found = v
-        }
+    if (typeof Data != 'object') {
+        return
     }
 
-    if (!found) {
-        throw new Error('no audio data found')
-    }
-
-    try {
-        const datatype = GetDatatype(found)
-        if (datatype != UNKNOWN_DATATYPE) {
-            HandleJSONData(found)
-            return
-        }
-
-        if (!!found.album) {
-            HandleJSONData({
-                data: {
-                    songList: {
-                        songs: found.album.songs
+    for (const children of Data) {
+        try {
+            if (
+                children &&
+                typeof children === 'object' &&
+                'children' in children
+            ) {
+                for (const rscdata of children.children) {
+                    if (
+                        rscdata &&
+                        typeof rscdata === 'object' &&
+                        'album' in rscdata
+                    ) {
+                        LoadedMusicLists.push(rscdata.album.songs)
                     }
-                }
-            })
-        }
-
-        if (!!found.pack) {
-            HandleJSONData({
-                data: {
-                    pack: found.pack
-                }
-            })
-        }
-
-        if (!!found.songData) {
-            HandleJSONData({
-                data: {
-                    sfxs: [
-                        {
-                            similarList: [found.songData]
+                    if (
+                        rscdata &&
+                        typeof rscdata === 'object' &&
+                        'initialFirstPage' in rscdata
+                    ) {
+                        const firstPage = rscdata.initialFirstPage
+                        if (firstPage.songs) {
+                            LoadedSfxLists.push(firstPage.songs)
                         }
-                    ]
-                }
-            })
-        }
-        if (!!found.artistSongs) {
-            for (var song of found.artistSongs) {
-                song.songId = song.audioDetails.audioId
-                song.songName = song.audioDetails.audioName
-                song.artistName = song.audioDetails.artists[0].name
-                song.artistId = song.audioDetails.artists[0].id
-                song.sitePlayableFilePath = song.audioUrl
-            }
-            HandleJSONData({
-                data: {
-                    sfxList: {
-                        page: 1,
-                        songs: transformIndexedObject2Array(found.artistSongs),
-                        suggestion: []
+                    }
+                    if (
+                        rscdata &&
+                        typeof rscdata === 'object' &&
+                        'pack' in rscdata
+                    ) {
+                        const pack = rscdata.pack
+                        if (pack.songs) {
+                            LoadedSfxsList.push(pack.songs)
+                        }
+                    }
+                    if (Array.isArray(rscdata)) {
+                        for (const item of rscdata) {
+                            if (
+                                item &&
+                                typeof item === 'object' &&
+                                'songData' in item
+                            ) {
+                                LoadedSfxsList.push([item.songData])
+                            }
+                        }
                     }
                 }
-            })
+            }
+        } catch (e) {
+            console.warn(found)
+            console.error(e)
+            alert(
+                `Artlist Downloader: please report this in https://github.com/xNasuni/artlist-downloader\n#HNRSC>${String(e)}`
+            )
+            throw e
         }
-    } catch (e) {
-        console.warn(found)
-        console.error(e)
-        alert(
-            `Artlist Downloader: please report this in https://github.com/xNasuni/artlist-downloader\n#HNRSC>${String(e)}`
-        )
-        throw e
     }
 }
 
@@ -1181,17 +1198,18 @@ function HookNextRSC() {
                 throw new Error('invalid format')
             }
 
-            const DataStr = Container[1]
-            HandleRSCEntry(DataStr)
+            const DatasStr = Container[1]
+            for (const DataStr of DatasStr.split('\n')) {
+                try {
+                    HandleRSCEntry(DataStr)
+                } catch (e) {}
+            }
         } catch (e) {}
 
         return oldNextFPush.apply(this, arguments)
     }
 
-    if (RSCInterval != -1) {
-        clearInterval(RSCInterval)
-    }
-    RSCInterval = setInterval(() => {
+    function hookNextFPush() {
         if (!unsafeWindow.__next_f || !unsafeWindow.__next_f.push) {
             return
         }
@@ -1201,6 +1219,28 @@ function HookNextRSC() {
 
         oldNextFPush = unsafeWindow.__next_f.push
         unsafeWindow.__next_f.push = handler
+    }
+
+    if (RSCInterval != -1) {
+        clearInterval(RSCInterval)
+    }
+    RSCInterval = setInterval(hookNextFPush)
+
+    const observer = new MutationObserver(mutations => {
+        for (const mutation of mutations) {
+            for (const node of mutation.addedNodes) {
+                if (
+                    node.tagName === 'SCRIPT' &&
+                    node.innerText.includes('self.__next_f.push')
+                ) {
+                    hookNextFPush()
+                }
+            }
+        }
+    })
+    observer.observe(unsafeWindow.document.documentElement, {
+        childList: true,
+        subtree: true
     })
 }
 
@@ -1303,59 +1343,60 @@ function HookRequests() {
 async function Initialize() {
     DontPoll = false
 
-    const Pagetype = GetPagetype()
-
-    if (Pagetype === SONGS_PAGETYPE || Pagetype === SFXS_PAGETYPE) {
-        console.log('searching for banner...')
-
-        SongPage = GetSongPage()
-        await Until(() => {
-            const Data = GetBannerData(SongPage, Pagetype)
-            return Data != false && Data.Button != null
-        })
-        const RowData = GetBannerData(SongPage, Pagetype)
-        await Until(() => {
-            return GetAudioDataFromRowData(RowData) != null
-        })
-        const AudioData = GetAudioDataFromRowData(RowData)
-        if (RowData.AudioTitle && RowData.Artists.length >= 1) {
-            WriteBanner(RowData, AudioData)
-        }
-    }
-
-    console.log('searching for table...')
-    if (Pagetype === SONGS_PAGETYPE || Pagetype == MUSIC_ALBUM_PAGETYPE) {
-        await Until(() => {
-            return GetTBodyEdgeCase() != undefined
-        })
-        TBody = GetTBodyEdgeCase()
-    } else {
-        await Until(() => {
-            return GetTBody() != undefined && document.contains(GetTBody())
-        })
-        TBody = GetTBody()
-        console.log('tbody', TBody)
-    }
-
     console.log('found')
     LastInterval = setInterval(() => {
-        if (!TBody) {
-            return
-        }
-
-        for (const AudioRow of TBody.querySelectorAll(
-            '[data-testid=AudioRow], [data-testid=AlbumRow], [data-testid=SongVariantsWrapper]'
-        )) {
-            if (!AudioRow.hasAttribute('artlist-dl-processed')) {
-                try {
-                    OnAudioRowAdded(AudioRow)
-                    AudioRow.setAttribute('artlist-dl-processed', 'true')
-                } catch (e) {}
+        const Pagetype = GetPagetype()
+        if (Pagetype === SONGS_PAGETYPE || Pagetype === SFXS_PAGETYPE) {
+            SongPage = GetSongPage()
+            if (SongPage) {
+                const BannerData = GetBannerData(SongPage, Pagetype)
+                if (BannerData != false && BannerData.Button != null) {
+                    if (
+                        !BannerData.Button.hasAttribute('artlist-dl-processed')
+                    ) {
+                        const AudioData = GetAudioDataFromRowData(BannerData)
+                        if (
+                            AudioData != null &&
+                            BannerData.AudioTitle &&
+                            BannerData.Artists.length >= 1
+                        ) {
+                            WriteBanner(BannerData, AudioData)
+                        }
+                    }
+                }
             }
         }
 
-        for (const modal of document.querySelectorAll('.ReactModal__Content')) {
-            WriteMusicModal(modal)
+        if (Pagetype === SONGS_PAGETYPE || Pagetype == MUSIC_ALBUM_PAGETYPE) {
+            const New = GetTBodyEdgeCase()
+            if (TBody != New) {
+                console.log('tbody edgecase', New)
+            }
+            TBody = New
+        } else {
+            const New = GetTBody()
+            if (TBody != New) {
+                console.log('tbody', New)
+            }
+            TBody = New
+        }
+
+        if (TBody != undefined && document.contains(TBody)) {
+            for (const AudioRow of TBody.querySelectorAll(
+                '[data-testid=AudioRow], [data-testid=AlbumRow], [data-testid=SongVariantsWrapper]'
+            )) {
+                if (!AudioRow.hasAttribute('artlist-dl-processed')) {
+                    try {
+                        OnAudioRowAdded(AudioRow)
+                    } catch (e) {}
+                }
+            }
+
+            for (const modal of document.querySelectorAll(
+                '.ReactModal__Content'
+            )) {
+                WriteMusicModal(modal)
+            }
         }
     }, 500)
 }
